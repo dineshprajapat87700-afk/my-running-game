@@ -1,0 +1,368 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runner Adventure 3D</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#102d37;color:white;
+ font-family:Arial;text-align:center;
+ touch-action:manipulation;
+}
+h2{color:#ffe66d;margin:10px}
+#hud{display:flex;justify-content:space-around;padding:8px}
+canvas{
+ display:block;width:min(100%,460px);
+ height:auto;margin:auto;
+ background:#80d8ff;border:2px solid white;
+ border-radius:12px;
+ touch-action:none;
+}
+.controls{
+ display:grid;grid-template-columns:repeat(4,1fr);
+ gap:7px;max-width:460px;margin:12px auto;
+ padding:0 5px;
+}
+button{
+ border:0;border-radius:12px;padding:14px 5px;
+ background:#ffcc35;color:#17252c;
+ font-weight:bold;font-size:17px;
+}
+#restart{background:#00dbbd}
+</style>
+</head>
+<body>
+<h2>🏃 RUNNER ADVENTURE 3D</h2>
+<div id="hud">
+ <span>Score: <b id="score">0</b></span>
+ <span>🪙 <b id="coins">0</b></span>
+ <span>Best: <b id="best">0</b></span>
+</div>
+<canvas id="game" width="460" height="620"></canvas>
+<div class="controls">
+ <button id="left">⬅ LEFT</button>
+ <button id="jump">⬆ JUMP</button>
+ <button id="slide">⬇ SLIDE</button>
+ <button id="right">RIGHT ➡</button>
+</div>
+<button id="restart" onclick="reset()">🔄 RESTART</button>
+<p>Swipe or use buttons to play!</p>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let lane,obstacles,coins,score,collected;
+let frame,speed,vy,jumpY,sliding,slideTime,over;
+let best=Number(localStorage.getItem("runnerBest")||0);
+let last=0;
+
+document.getElementById("best").textContent=best;
+
+function reset(){
+ lane=1;
+ obstacles=[];
+ coins=[];
+ score=0;
+ collected=0;
+ frame=0;
+ speed=5;
+ vy=0;
+ jumpY=0;
+ sliding=false;
+ slideTime=0;
+ over=false;
+ updateHUD();
+}
+
+function updateHUD(){
+ document.getElementById("score").textContent=Math.floor(score);
+ document.getElementById("coins").textContent=collected;
+ document.getElementById("best").textContent=best;
+}
+
+function laneX(l,y){
+ return 230+(l-1)*(65+y*.24);
+}
+
+function background(){
+ let sky=ctx.createLinearGradient(0,0,0,620);
+ sky.addColorStop(0,"#65ceff");
+ sky.addColorStop(1,"#e7f9ff");
+ ctx.fillStyle=sky;
+ ctx.fillRect(0,0,460,620);
+
+ ctx.fillStyle="#64b84b";
+ ctx.fillRect(0,150,460,470);
+
+ // Perspective road
+ ctx.fillStyle="#444b52";
+ ctx.beginPath();
+ ctx.moveTo(190,110);
+ ctx.lineTo(270,110);
+ ctx.lineTo(460,620);
+ ctx.lineTo(0,620);
+ ctx.fill();
+
+ // Road borders
+ ctx.strokeStyle="white";
+ ctx.lineWidth=4;
+ ctx.beginPath();
+ ctx.moveTo(190,110);
+ ctx.lineTo(0,620);
+ ctx.moveTo(270,110);
+ ctx.lineTo(460,620);
+ ctx.stroke();
+
+ // Lane dividers
+ for(let j=1;j<=2;j++){
+  for(let i=0;i<8;i++){
+   let y=((i*105+frame*speed*1.3)%550)+100;
+   let x=230+(j-1)*(40+y*.24);
+   ctx.fillStyle="white";
+   ctx.fillRect(x,y,4+y*.01,28+y*.04);
+  }
+ }
+
+ // Trees
+ for(let i=0;i<8;i++){
+  let y=((i*100+frame*speed)%510)+100;
+  for(let side of [-1,1]){
+   let x=230+side*(100+y*.18);
+   let size=12+y*.04;
+   ctx.fillStyle="#704522";
+   ctx.fillRect(x-4,y-size,size*.3,size);
+   ctx.fillStyle="#146c36";
+   ctx.beginPath();
+   ctx.arc(x,y-size,size,0,Math.PI*2);
+   ctx.fill();
+  }
+ }
+}
+
+function character(){
+ let x=laneX(lane,550);
+ let y=510-jumpY;
+ ctx.save();
+ ctx.translate(x,y);
+
+ let crouch=sliding?0.55:1;
+ ctx.scale(1,crouch);
+
+ // Shadow
+ ctx.fillStyle="#2228";
+ ctx.beginPath();
+ ctx.ellipse(0,65,24,7,0,0,Math.PI*2);
+ ctx.fill();
+
+ // Legs
+ ctx.strokeStyle="#172e50";
+ ctx.lineWidth=11;
+ ctx.lineCap="round";
+ ctx.beginPath();
+ ctx.moveTo(-7,30);
+ ctx.lineTo(-12,58);
+ ctx.moveTo(7,30);
+ ctx.lineTo(14,58);
+ ctx.stroke();
+
+ // Body
+ ctx.fillStyle="#087eff";
+ ctx.fillRect(-16,-8,32,42);
+
+ // Head
+ ctx.fillStyle="#e9a36e";
+ ctx.beginPath();
+ ctx.arc(0,-23,16,0,Math.PI*2);
+ ctx.fill();
+
+ // Hair
+ ctx.fillStyle="#202020";
+ ctx.beginPath();
+ ctx.arc(0,-30,15,Math.PI,Math.PI*2);
+ ctx.fill();
+
+ // Arms
+ ctx.strokeStyle="#e9a36e";
+ ctx.lineWidth=8;
+ ctx.beginPath();
+ ctx.moveTo(-14,0);
+ ctx.lineTo(-24,18);
+ ctx.moveTo(14,0);
+ ctx.lineTo(24,18);
+ ctx.stroke();
+
+ ctx.restore();
+}
+
+function obstacle(o){
+ let x=laneX(o.lane,o.y);
+ let scale=.35+o.y/620*.65;
+ let w=40*scale,h=45*scale;
+
+ ctx.fillStyle=o.type==="slide"?"#b76b2b":"#e84141";
+
+ if(o.type==="slide"){
+  ctx.fillRect(x-w,o.y-h,w*2,h*.5);
+  ctx.fillRect(x-w,o.y-h,w*.3,h);
+  ctx.fillRect(x+w*.7,o.y-h,w*.3,h);
+ }else{
+  ctx.fillRect(x-w/2,o.y-h,w,h);
+  ctx.fillStyle="#ffb7a5";
+  ctx.fillRect(x-w*.3,o.y-h*.8,w*.6,4*scale);
+ }
+}
+
+function coin(c){
+ let x=laneX(c.lane,c.y);
+ let r=9+c.y*.015;
+ ctx.fillStyle="#ffd52d";
+ ctx.beginPath();
+ ctx.arc(x,c.y,r,0,Math.PI*2);
+ ctx.fill();
+ ctx.strokeStyle="#a76a00";
+ ctx.lineWidth=3;
+ ctx.stroke();
+}
+
+function spawn(){
+ if(frame%65===0){
+  let l=Math.floor(Math.random()*3);
+  obstacles.push({
+   lane:l,y:125,
+   type:Math.random()<.3?"slide":"block"
+  });
+ }
+ if(frame%45===0){
+  let l=Math.floor(Math.random()*3);
+  coins.push({lane:l,y:125});
+ }
+}
+
+function update(){
+ if(over)return;
+
+ frame++;
+ score+=.12;
+ speed=5+Math.min(score/100,5);
+
+ if(jumpY>0||vy>0){
+  jumpY+=vy;
+  vy-=.65;
+  if(jumpY<=0){jumpY=0;vy=0;}
+ }
+
+ if(sliding){
+  slideTime--;
+  if(slideTime<=0)sliding=false;
+ }
+
+ spawn();
+
+ obstacles.forEach(o=>o.y+=speed);
+ coins.forEach(c=>c.y+=speed);
+
+ // Collision
+ obstacles.forEach(o=>{
+  if(o.lane===lane && o.y>465 && o.y<570){
+   let safe=o.type==="slide"?sliding:jumpY>35;
+   if(!safe)endGame();
+  }
+ });
+
+ coins=coins.filter(c=>{
+  if(c.lane===lane&&c.y>470&&c.y<570){
+   collected++;
+   score+=10;
+   return false;
+  }
+  return c.y<650;
+ });
+
+ obstacles=obstacles.filter(o=>o.y<660);
+ updateHUD();
+}
+
+function endGame(){
+ over=true;
+ best=Math.max(best,Math.floor(score));
+ localStorage.setItem("runnerBest",best);
+ updateHUD();
+}
+
+function draw(){
+ background();
+ obstacles.forEach(obstacle);
+ coins.forEach(coin);
+ character();
+
+ if(over){
+  ctx.fillStyle="#000b";
+  ctx.fillRect(30,210,400,180);
+  ctx.fillStyle="white";
+  ctx.textAlign="center";
+  ctx.font="bold 35px Arial";
+  ctx.fillText("GAME OVER",230,275);
+  ctx.font="20px Arial";
+  ctx.fillText("Score: "+Math.floor(score),230,320);
+  ctx.fillText("Press RESTART",230,355);
+  ctx.textAlign="left";
+ }
+}
+
+function loop(t){
+ let dt=Math.min((t-last)/16.67||1,2);
+ last=t;
+ if(!over){
+  for(let i=0;i<dt;i++)update();
+ }
+ draw();
+ requestAnimationFrame(loop);
+}
+
+function moveLeft(){if(!over)lane=Math.max(0,lane-1);}
+function moveRight(){if(!over)lane=Math.min(2,lane+1);}
+function jump(){if(!over&&jumpY===0&&!sliding){vy=11;}}
+function slide(){
+ if(!over&&jumpY===0){sliding=true;slideTime=35;}
+}
+
+document.getElementById("left").onclick=moveLeft;
+document.getElementById("right").onclick=moveRight;
+document.getElementById("jump").onclick=jump;
+document.getElementById("slide").onclick=slide;
+
+document.addEventListener("keydown",e=>{
+ if(e.repeat)return;
+ if(e.key==="ArrowLeft")moveLeft();
+ if(e.key==="ArrowRight")moveRight();
+ if(e.key==="ArrowUp"||e.code==="Space")jump();
+ if(e.key==="ArrowDown")slide();
+});
+
+let startX=0,startY=0;
+canvas.addEventListener("touchstart",e=>{
+ startX=e.touches[0].clientX;
+ startY=e.touches[0].clientY;
+},{passive:true});
+
+canvas.addEventListener("touchend",e=>{
+ let dx=e.changedTouches[0].clientX-startX;
+ let dy=e.changedTouches[0].clientY-startY;
+ if(Math.abs(dx)>Math.abs(dy)){
+  if(dx>20)moveRight();
+  else if(dx< -20)moveLeft();
+ }else{
+  if(dy< -20)jump();
+  if(dy>20)slide();
+ }
+},{passive:true});
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
